@@ -4,18 +4,43 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const mqtt = require('mqtt');
+const { randomUUID } = require('node:crypto');
 const { creaEntita, leggiValore, preparaComando } = require('./discovery');
+const { validaTimer, validaProgramma, eventiProgrammi, timerDovuti } = require('./programmi');
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '127.0.0.1';  // solo questo PC finché non c'è il login (fase 3/4)
 const DISCOVERY = process.env.DISCOVERY_PREFIX || 'homeassistant';
 const PUBLIC = path.join(__dirname, 'public');
+const FILE_DATI = process.env.DATA_FILE || path.join(__dirname, 'data', 'stato.json');
 
 const entita = new Map();       // id entità -> entità normalizzata (da discovery.js)
 const ultimi = new Map();       // topic -> ultimo payload ricevuto
 const iscritti = new Set();     // topic di stato già sottoscritti
-const ultimoModo = new Map();   // id entità climate -> ultima modalità diversa da "off" (per il tasto accendi)
 const clientiSSE = new Set();
+
+// ---- Dati salvati: timer, programmi, ultima modalità dei termostati ----
+
+function carica() {
+  try {
+    return { timers: [], programs: [], lastMode: {}, ...JSON.parse(fs.readFileSync(FILE_DATI, 'utf8')) };
+  } catch (err) {
+    if (err.code !== 'ENOENT') {  // file rovinato: lo mette da parte invece di sovrascriverlo
+      const copia = `${FILE_DATI}.rotto-${Date.now()}`;
+      fs.renameSync(FILE_DATI, copia);
+      console.error('stato.json non leggibile, spostato in', copia);
+    }
+    return { timers: [], programs: [], lastMode: {} };
+  }
+}
+const dati = carica();
+
+// Scrive su un file temporaneo e poi rinomina: un crash a metà non rovina i dati
+function salva() {
+  fs.mkdirSync(path.dirname(FILE_DATI), { recursive: true });
+  fs.writeFileSync(FILE_DATI + '.tmp', JSON.stringify(dati, null, 1));
+  fs.renameSync(FILE_DATI + '.tmp', FILE_DATI);
+}
 
 // ---- MQTT ----
 
@@ -83,7 +108,10 @@ function dispositivi() {
       const p = ultimi.get(c.stateTopic);
       valori[nome] = p === undefined ? null : leggiValore(p, c.template);
     }
-    if (e.component === 'climate' && valori.mode && valori.mode !== 'off') ultimoModo.set(e.id, valori.mode);
+    if (e.component === 'climate' && valori.mode && valori.mode !== 'off' && dati.lastMode[e.id] !== valori.mode) {
+      dati.lastMode[e.id] = valori.mode;
+      salva();
+    }
     if (!devs.has(e.device.id)) devs.set(e.device.id, { ...e.device, online: true, entities: [] });
     const d = devs.get(e.device.id);
     d.online = d.online && online(e);
@@ -91,9 +119,15 @@ function dispositivi() {
       id: e.id, component: e.component, name: e.name, unit: e.unit, deviceClass: e.deviceClass,
       stateOn: e.stateOn, options: e.options, values: valori,
       commands: Object.keys(e.campi).filter((k) => e.campi[k].commandTopic),
+      schedulable: !!campoAccensione(e),
     });
   }
-  return { mqtt: client.connected, devices: [...devs.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+  return {
+    mqtt: client.connected,
+    devices: [...devs.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    timers: dati.timers,
+    programs: dati.programs,
+  };
 }
 
 // Le raffiche di messaggi (es. discovery all'avvio) diventano un solo invio alla pagina
@@ -115,12 +149,90 @@ function eseguiComando({ entity, field, value }) {
   if (!client.connected) throw new Error('broker MQTT non raggiungibile');
   if (field === 'power') {  // acceso/spento per i termostati: modalità off oppure l'ultima usata
     if (e.component !== 'climate') throw new Error('power vale solo per i termostati');
-    const modo = value === 'off' ? 'off' : (ultimoModo.get(e.id) || e.options.modes.find((m) => m !== 'off'));
+    const modo = value === 'off' ? 'off' : (dati.lastMode[e.id] || e.options.modes.find((m) => m !== 'off'));
     return eseguiComando({ entity, field: 'mode', value: modo });
   }
   const { topic, payload } = preparaComando(e, field, value);
   client.publish(topic, payload);
   console.log('Comando', topic, payload);
+}
+
+// Quale campo accende/spegne l'entità (null = non programmabile)
+function campoAccensione(e) {
+  if (e.component === 'climate' && e.campi.mode?.commandTopic) return 'power';
+  if ((e.component === 'switch' || e.component === 'light') && e.campi.state?.commandTopic) return 'state';
+  return null;
+}
+
+function accendiSpegni(entity, action) {
+  const e = entita.get(entity);
+  if (!e) throw new Error('dispositivo sconosciuto');
+  eseguiComando({ entity, field: campoAccensione(e), value: action });
+}
+
+// ---- Esecuzione di timer e programmi ----
+
+let ultimoControllo = Date.now();
+function controllaProgrammi() {
+  if (!client.connected) return;  // broker giù: si recupera al ritorno (fino a 15 minuti di ritardo)
+  const ora = Date.now();
+  const { dovuti, scaduti, futuri } = timerDovuti(dati.timers, ora);
+  const rimasti = [...futuri];
+  for (const t of dovuti) {
+    try {
+      accendiSpegni(t.entity, t.action);
+      console.log('Timer eseguito:', t.entity, t.action);
+    } catch (err) {
+      console.error('Timer non eseguito, riprovo:', t.entity, err.message);
+      rimasti.push(t);
+    }
+  }
+  for (const t of scaduti) console.error('Timer scartato (troppo in ritardo):', t.entity, t.action, t.at);
+  for (const ev of eventiProgrammi(dati.programs, ultimoControllo, ora)) {
+    try {
+      accendiSpegni(ev.entity, ev.action);
+      console.log('Programma eseguito:', ev.entity, ev.action);
+    } catch (err) {
+      console.error('Programma non eseguito:', ev.entity, ev.action, err.message);
+    }
+  }
+  ultimoControllo = ora;
+  if (rimasti.length !== dati.timers.length) {
+    dati.timers = rimasti;
+    salva();
+    aggiorna();
+  }
+}
+setInterval(controllaProgrammi, 15000);
+
+// ---- Gestione di timer e programmi dalla pagina ----
+
+function richiediProgrammabile(entity) {
+  const e = entita.get(entity);
+  if (!e || !campoAccensione(e)) throw new Error('dispositivo non programmabile');
+}
+
+function creaTimer(corpo) {
+  richiediProgrammabile(corpo.entity);
+  const quanti = dati.timers.filter((t) => t.entity === corpo.entity).length;
+  const t = { id: randomUUID(), ...validaTimer(corpo, quanti) };
+  dati.timers.push(t);
+  return t;
+}
+
+function salvaProgramma(corpo) {
+  richiediProgrammabile(corpo.entity);
+  const altri = dati.programs.filter((p) => p.id !== corpo.id);  // con id: modifica di un programma esistente
+  if (corpo.id && altri.length === dati.programs.length) throw new Error('programma non trovato');
+  const p = { id: corpo.id || randomUUID(), ...validaProgramma(corpo, altri.filter((x) => x.entity === corpo.entity).length) };
+  dati.programs = [...altri, p];
+  return p;
+}
+
+function elimina(lista, id) {
+  const prima = dati[lista].length;
+  dati[lista] = dati[lista].filter((x) => x.id !== id);
+  if (dati[lista].length === prima) throw new Error('non trovato');
 }
 
 // ---- HTTP ----
@@ -159,6 +271,26 @@ const server = http.createServer(async (req, res) => {
     try {
       eseguiComando(await leggiCorpo(req));
       return json(res, 200, { ok: true });
+    } catch (err) {
+      return json(res, 400, { error: err.message });
+    }
+  }
+  // POST /api/timers, POST /api/programs, DELETE /api/timers/<id>, DELETE /api/programs/<id>
+  const m = /^\/api\/(timers|programs)(?:\/([\w-]+))?$/.exec(url.pathname);
+  if (m) {
+    try {
+      let risultato;
+      if (req.method === 'POST' && !m[2]) {
+        const corpo = await leggiCorpo(req);
+        risultato = m[1] === 'timers' ? creaTimer(corpo) : salvaProgramma(corpo);
+      } else if (req.method === 'DELETE' && m[2]) {
+        elimina(m[1], m[2]);
+      } else {
+        return json(res, 405, { error: 'metodo non permesso' });
+      }
+      salva();
+      aggiorna();
+      return json(res, 200, { ok: true, ...(risultato && { item: risultato }) });
     } catch (err) {
       return json(res, 400, { error: err.message });
     }
