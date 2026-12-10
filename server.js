@@ -438,6 +438,13 @@ const server = http.createServer(async (req, res) => {
   if (!file.startsWith(PUBLIC + path.sep) || req.method !== 'GET') return json(res, 404, { error: 'non trovato' });
   fs.readFile(file, (err, data) => {
     if (err) return json(res, 404, { error: 'non trovato' });
+    // Cloudflare tiene in cache JS e CSS per ore ignorando no-cache: nelle pagine ogni link porta la data
+    // del file (?v=...), così una modifica cambia indirizzo e arriva subito
+    if (file.endsWith('.html')) {
+      data = data.toString().replace(/(src|href)="\/([\w.-]+\.(?:js|css))"/g, (tutto, attr, nome) => {
+        try { return `${attr}="/${nome}?v=${fs.statSync(path.join(PUBLIC, nome)).mtimeMs.toString(36)}"`; } catch { return tutto; }
+      });
+    }
     res.writeHead(200, { 'content-type': TIPI[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(data);
   });
