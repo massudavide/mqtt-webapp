@@ -438,7 +438,7 @@ const server = http.createServer(async (req, res) => {
   if (!file.startsWith(PUBLIC + path.sep) || req.method !== 'GET') return json(res, 404, { error: 'non trovato' });
   fs.readFile(file, (err, data) => {
     if (err) return json(res, 404, { error: 'non trovato' });
-    res.writeHead(200, { 'content-type': TIPI[path.extname(file)] || 'application/octet-stream' });
+    res.writeHead(200, { 'content-type': TIPI[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
     res.end(data);
   });
 });

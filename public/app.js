@@ -96,19 +96,89 @@ function interruttore(e, online) {
     </div>`;
 }
 
-function sensore(e) {
-  let val = e.values.value ?? e.values.state;
-  if (val == null) {
-    val = '–';  // nessun dato ancora: non mostrare "Chiuso"/"No" a caso
-  } else if (e.component === 'binary_sensor') {
+function valoreSensore(e) {
+  const val = e.values.value ?? e.values.state;
+  if (val == null) return '–';  // nessun dato ancora: non mostrare "Chiuso"/"No" a caso
+  if (e.component === 'binary_sensor') {
     const on = String(val) === String(e.stateOn) || val === 1 || val === '1';
-    val = e.deviceClass === 'opening' ? (on ? 'Aperto' : 'Chiuso') : (on ? 'Sì' : 'No');
-  } else if (typeof val === 'number') {
-    val = num(val) + (e.unit ? ` ${e.unit}` : '');
-  } else if (val != null && e.unit) {
-    val = `${val} ${e.unit}`;
+    return e.deviceClass === 'opening' ? (on ? 'Aperto' : 'Chiuso') : (on ? 'Sì' : 'No');
   }
-  return `<div class="riga info"><span>${esc(e.name || 'Sensore')}</span><span>${esc(val ?? '–')}</span></div>`;
+  if (typeof val === 'number') return num(val) + (e.unit ? ` ${e.unit}` : '');
+  return e.unit ? `${val} ${e.unit}` : String(val);
+}
+
+function sensore(e) {
+  return `<div class="riga info"><span>${esc(e.name || 'Sensore')}</span><span>${esc(valoreSensore(e))}</span></div>`;
+}
+
+// ---- elenco: una riga per dispositivo, con l'interruttore principale ----
+
+const ICONE = {
+  climate: '<path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0zM12 17.5v-4"/>',
+  light: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  switch: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+  sensor: '<path d="M4 18a8 8 0 1 1 16 0M12 18l4-5"/>',
+};
+const POWER = '<path d="M12 3v8M6.3 6.6a8 8 0 1 0 11.4 0"/>';
+const svg = (p) => `<svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+
+// Il comando principale del dispositivo: il termostato, altrimenti il primo interruttore/luce
+const principale = (d) => d.entities.find((e) => e.component === 'climate' && e.commands.includes('mode'))
+  || d.entities.find((e) => (e.component === 'switch' || e.component === 'light') && e.commands.includes('state'));
+const acceso = (e) => (e.component === 'climate' ? !!e.values.mode && e.values.mode !== 'off' : e.values.state === e.stateOn);
+
+function riassunto(d, p) {
+  if (!d.online) return 'Offline';
+  const on = p && acceso(p);
+  if (p?.component === 'climate') return `${on ? NOMI.mode[p.values.mode] || p.values.mode : 'Spento'} · ${num(p.values.current)}°C`;
+  if (p) return on ? 'Acceso' : 'Spento';
+  const s = d.entities.find((e) => e.component === 'sensor' || e.component === 'binary_sensor');
+  return s ? `${s.name ? s.name + ' ' : ''}${valoreSensore(s)}` : '';
+}
+
+function tessera(d) {
+  const p = principale(d);
+  const on = !!p && d.online && acceso(p);
+  const tipo = p?.component || d.entities[0]?.component;
+  const n = stato.timers.filter((t) => d.entities.some((e) => e.id === t.entity)).length
+    + stato.programs.filter((x) => x.enabled && d.entities.some((e) => e.id === x.entity)).length;
+  return `
+    <article class="tessera ${on ? 'on' : ''} ${d.online ? '' : 'offline'}">
+      <span class="icona">${svg(ICONE[tipo] || ICONE.sensor)}</span>
+      <span class="testo">
+        <button type="button" class="apri" data-apri="${esc(d.id)}">${esc(d.name)}</button>
+        <small>${esc(riassunto(d, p))}${n ? ` · ⏱ ${n}` : ''}</small>
+      </span>
+      ${p ? `<button class="switch" role="switch" aria-checked="${on}" aria-label="${on ? 'Spegni' : 'Accendi'} ${esc(d.name)}"
+        ${d.online ? '' : 'disabled'} data-e="${p.id}" data-f="${p.component === 'climate' ? 'power' : 'state'}"
+        data-v="${on ? 'off' : 'on'}"><span></span></button>` : ''}
+    </article>`;
+}
+
+// ---- scheda del dispositivo ----
+
+function dettaglio(d) {
+  const p = principale(d);
+  const ents = [...d.entities].sort((a, b) => ORDINE[a.component] - ORDINE[b.component]);
+  // per prese e luci il comando principale diventa il pulsante grande in alto
+  const grande = p && p.component !== 'climate';
+  const on = grande && acceso(p);
+  const righe = ents.filter((e) => !(grande && e === p)).map((e) => {
+    if (e.component === 'climate') return climate(e, d.online);
+    if (e.component === 'switch' || e.component === 'light') return interruttore(e, d.online);
+    return sensore(e);
+  }).join('');
+  const prog = programmabili(d);
+  const pannelli = prog.map((e) => pannello(e, prog.length > 1 ? `Timer e programmi · ${e.name || 'Interruttore'}` : 'Timer e programmi')).join('');
+  return `
+    ${grande ? `
+    <div class="hero">
+      <button class="power enorme" ${d.online ? '' : 'disabled'} data-e="${p.id}" data-f="state" data-v="${on ? 'off' : 'on'}"
+        aria-pressed="${on}" aria-label="${on ? 'Spegni' : 'Accendi'}">${svg(POWER)}</button>
+      <span>${on ? 'Acceso' : 'Spento'}</span>
+    </div>` : ''}
+    ${righe ? `<section class="card">${righe}</section>` : ''}
+    ${pannelli ? `<section class="card">${pannelli}</section>` : ''}`;
 }
 
 // ---- timer e programmi ----
@@ -198,36 +268,54 @@ function disegna() {
     lista.innerHTML = `<p class="vuoto">${msg}</p>`;
     return;
   }
+  lista.innerHTML = stato.devices.map(tessera).join('');
+  if (apertoId) disegnaScheda();
+}
+
+const scheda = document.getElementById('scheda');
+const corpoScheda = document.getElementById('scheda-corpo');
+let apertoId = null;
+
+function disegnaScheda() {
+  const d = stato.devices.find((x) => x.id === apertoId);
+  if (!d) return void (scheda.open && scheda.close());  // dispositivo rimosso o non più assegnato
+  document.getElementById('scheda-titolo').textContent = d.name;
+  const st = document.getElementById('scheda-stato');
+  st.textContent = d.online ? 'Online' : 'Offline';
+  st.classList.toggle('ko', !d.online);
   // i pannelli non cambiati restano gli stessi elementi: non si perde quello che si sta compilando
-  const vecchi = new Map([...lista.querySelectorAll('.prog')].map((p) => [p.dataset.pann, p]));
-  lista.innerHTML = stato.devices.map((d) => {
-    const ents = [...d.entities].sort((a, b) => ORDINE[a.component] - ORDINE[b.component]);
-    const corpo = ents.map((e) => {
-      if (e.component === 'climate') return climate(e, d.online);
-      if (e.component === 'switch' || e.component === 'light') return interruttore(e, d.online);
-      return sensore(e);
-    }).join('');
-    const prog = programmabili(d);
-    const pannelli = prog.map((e) => pannello(e, prog.length > 1 ? `Timer e programmi · ${e.name || 'Interruttore'}` : 'Timer e programmi')).join('');
-    return `
-      <section class="card ${d.online ? '' : 'offline'}" aria-label="${esc(d.name)}">
-        <h2>${esc(d.name)}<span class="stato">${d.online ? 'Online' : 'Offline'}</span></h2>
-        ${corpo}
-        ${pannelli}
-      </section>`;
-  }).join('');
-  for (const nuovo of lista.querySelectorAll('.prog')) {
+  const vecchi = new Map([...corpoScheda.querySelectorAll('.prog')].map((p) => [p.dataset.pann, p]));
+  corpoScheda.innerHTML = dettaglio(d);
+  for (const nuovo of corpoScheda.querySelectorAll('.prog')) {
     const v = vecchi.get(nuovo.dataset.pann);
     if (v && v.dataset.sig === nuovo.dataset.sig) nuovo.replaceWith(v);
   }
 }
 
-// ---- eventi ----
+// La scheda è una voce della cronologia: il tasto/gesto "indietro" del telefono la chiude
+function apri(id) {
+  apertoId = id;
+  corpoScheda.innerHTML = '';
+  disegnaScheda();
+  scheda.showModal();
+  corpoScheda.scrollTop = 0;
+  history.pushState({ scheda: id }, '');
+}
+scheda.addEventListener('close', () => {
+  apertoId = null;
+  if (history.state?.scheda) history.back();
+});
+addEventListener('popstate', () => { if (scheda.open) scheda.close(); });
+
+// ---- eventi (elenco e scheda) ----
 
 let invioTarget = null;
-lista.addEventListener('click', (ev) => {
+document.addEventListener('click', (ev) => {
+  if (ev.target === scheda) return scheda.close();  // clic sullo sfondo scuro
   const b = ev.target.closest('button');
   if (!b || b.disabled) return;
+  if (b.dataset.apri) return apri(b.dataset.apri);
+  if (b.hasAttribute('data-chiudi')) return scheda.close();
   const id = b.dataset.e;
   if (b.dataset.day) return b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
   if (b.dataset.del) return api('DELETE', `/api/${b.dataset.del}`);
@@ -254,12 +342,12 @@ lista.addEventListener('click', (ev) => {
   comando(id, b.dataset.f, b.dataset.v);
 });
 
-lista.addEventListener('toggle', (ev) => {
+document.addEventListener('toggle', (ev) => {
   const p = ev.target.dataset?.pann;
   if (p) ev.target.open ? aperti.add(p) : aperti.delete(p);
 }, true);  // "toggle" non risale: si ascolta in fase di cattura
 
-lista.addEventListener('change', (ev) => {  // "tra X min" / "alle HH:MM": mostra il campo giusto
+document.addEventListener('change', (ev) => {  // "tra X min" / "alle HH:MM": mostra il campo giusto
   const f = ev.target.closest('.f-timer');
   if (!f || ev.target.name !== 'tipo') return;
   const tra = f.tipo.value === 'tra';
@@ -267,7 +355,7 @@ lista.addEventListener('change', (ev) => {  // "tra X min" / "alle HH:MM": mostr
   f.minuti.hidden = !tra; f.querySelector('.min').hidden = !tra;
 });
 
-lista.addEventListener('submit', async (ev) => {
+document.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
   const entity = f.dataset.e;

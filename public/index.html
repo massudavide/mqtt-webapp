@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#16171a" media="(prefers-color-scheme: dark)">
   <title>Casa</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=3">
 </head>
 <body>
   <header class="top">
@@ -14,8 +14,18 @@
     <span id="conn" class="conn" role="status">Connessione…</span>
   </header>
   <nav class="utente" id="utente" hidden></nav>
-  <main id="lista" class="lista" aria-live="polite"></main>
+  <main id="lista" class="lista"></main>
+  <dialog id="scheda" class="scheda" aria-labelledby="scheda-titolo">
+    <header class="scheda-testa">
+      <button type="button" class="indietro-btn" data-chiudi aria-label="Indietro">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+      </button>
+      <h2 id="scheda-titolo"></h2>
+      <span id="scheda-stato" class="conn"></span>
+    </header>
+    <div id="scheda-corpo" class="scheda-corpo"></div>
+  </dialog>
   <div id="avviso" class="avviso" role="alert" hidden></div>
-  <script src="/app.js"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>
