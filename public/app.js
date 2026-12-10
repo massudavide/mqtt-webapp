@@ -265,11 +265,35 @@ function disegna() {
     const msg = !stato.mqtt ? 'In attesa del broker MQTT…'
       : admin ? 'Nessun dispositivo approvato. I nuovi dispositivi compaiono in <a href="/admin.html">Gestione</a>, dove puoi approvarli.'
         : 'Nessun dispositivo assegnato al tuo account. Chiedi all’amministratore.';
-    lista.innerHTML = `<p class="vuoto">${msg}</p>`;
+    metti(lista, `<p class="vuoto">${msg}</p>`);
     return;
   }
-  lista.innerHTML = stato.devices.map(tessera).join('');
+  metti(lista, stato.devices.map(tessera).join(''));
   if (apertoId) disegnaScheda();
+}
+
+// Rimpiazza il contenuto solo se è cambiato: ogni rimpiazzo distrugge i pulsanti (e il loro focus)
+function metti(el, html) {
+  if (el.dataset.html === html) return false;
+  el.innerHTML = html;
+  el.dataset.html = html;
+  return true;
+}
+
+// Se un aggiornamento arriva mentre il dito è sul pulsante, il pulsante sparirebbe a metà tocco
+// e il clic andrebbe perso: si aspetta che il dito si alzi.
+let premuto = 0;  // momento in cui il dito si è appoggiato (0 = alzato)
+let daDisegnare = false;
+function disegnaQuandoLibero() {
+  if (premuto && performance.now() - premuto < 2000) daDisegnare = true;  // oltre 2 s: il rilascio è andato perso
+  else disegna();
+}
+document.addEventListener('pointerdown', () => { premuto = performance.now(); }, true);
+for (const tipo of ['pointerup', 'pointercancel']) {
+  document.addEventListener(tipo, () => {
+    premuto = 0;
+    if (daDisegnare) { daDisegnare = false; setTimeout(disegna); }  // dopo il "click", che arriva subito dopo
+  }, true);
 }
 
 const scheda = document.getElementById('scheda');
@@ -285,7 +309,7 @@ function disegnaScheda() {
   st.classList.toggle('ko', !d.online);
   // i pannelli non cambiati restano gli stessi elementi: non si perde quello che si sta compilando
   const vecchi = new Map([...corpoScheda.querySelectorAll('.prog')].map((p) => [p.dataset.pann, p]));
-  corpoScheda.innerHTML = dettaglio(d);
+  if (!metti(corpoScheda, dettaglio(d))) return;
   for (const nuovo of corpoScheda.querySelectorAll('.prog')) {
     const v = vecchi.get(nuovo.dataset.pann);
     if (v && v.dataset.sig === nuovo.dataset.sig) nuovo.replaceWith(v);
@@ -295,7 +319,7 @@ function disegnaScheda() {
 // La scheda è una voce della cronologia: il tasto/gesto "indietro" del telefono la chiude
 function apri(id) {
   apertoId = id;
-  corpoScheda.innerHTML = '';
+  metti(corpoScheda, '');
   disegnaScheda();
   scheda.showModal();
   corpoScheda.scrollTop = 0;
@@ -310,6 +334,7 @@ addEventListener('popstate', () => { if (scheda.open) scheda.close(); });
 // ---- eventi (elenco e scheda) ----
 
 let invioTarget = null;
+let ripristino = null;
 document.addEventListener('click', (ev) => {
   if (ev.target === scheda) return scheda.close();  // clic sullo sfondo scuro
   const b = ev.target.closest('button');
@@ -324,7 +349,6 @@ document.addEventListener('click', (ev) => {
     const p = stato.programs.find((x) => x.id === b.dataset.prog);
     return api('POST', '/api/programs', { ...p, enabled: !p.enabled });
   }
-  if (!b.dataset.f) return;  // pulsanti "Aggiungi" dei moduli: li gestisce submit
   if (b.dataset.step) {  // +/-: aggiorna subito a video, invia dopo una breve pausa
     const e = stato.devices.flatMap((d) => d.entities).find((x) => x.id === id);
     const { min, max, step } = e.options;
@@ -333,12 +357,14 @@ document.addEventListener('click', (ev) => {
     inAttesa.set(id, nuovo);
     disegna();
     clearTimeout(invioTarget);
+    clearTimeout(ripristino);
     invioTarget = setTimeout(async () => {
       await comando(id, 'target', nuovo);
-      setTimeout(() => { inAttesa.delete(id); disegna(); }, 3000);  // poi torna a mostrare il valore del dispositivo
+      ripristino = setTimeout(() => { inAttesa.delete(id); disegna(); }, 3000);  // poi torna a mostrare il valore del dispositivo
     }, 700);
     return;
   }
+  if (!b.dataset.f) return;  // pulsanti "Aggiungi" dei moduli: li gestisce submit
   comando(id, b.dataset.f, b.dataset.v);
 });
 
@@ -380,9 +406,10 @@ document.addEventListener('submit', async (ev) => {
 async function collega() {
   // prima una richiesta normale: EventSource non dice perché fallisce (es. utente non autorizzato)
   try {
-    const r = await fetch('/api/devices');
+    const r = await fetch('/api/devices', { redirect: 'manual' });
+    if (r.type === 'opaqueredirect') return location.reload();  // sessione Cloudflare scaduta: rifà il login
     if (!r.ok) {
-      lista.innerHTML = `<p class="vuoto">${esc((await r.json()).error || 'Accesso non riuscito')}</p>`;
+      metti(lista, `<p class="vuoto">${esc((await r.json()).error || 'Accesso non riuscito')}</p>`);
       conn.textContent = 'Accesso negato';
       conn.classList.add('ko');
       return;
@@ -393,7 +420,12 @@ async function collega() {
     return void setTimeout(collega, 5000);
   }
   const es = new EventSource('/api/events');
-  es.onmessage = (m) => { stato = JSON.parse(m.data); disegna(); };
-  es.onerror = () => { conn.textContent = 'Server non raggiungibile'; conn.classList.add('ko'); };
+  es.onmessage = (m) => { stato = JSON.parse(m.data); disegnaQuandoLibero(); };
+  es.onerror = () => {
+    conn.textContent = 'Server non raggiungibile';
+    conn.classList.add('ko');
+    // dietro Cloudflare un errore (server riavviato, login scaduto) chiude EventSource per sempre: si ricomincia
+    if (es.readyState === EventSource.CLOSED) setTimeout(collega, 5000);
+  };
 }
 collega();

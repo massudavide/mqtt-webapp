@@ -113,12 +113,11 @@ main.addEventListener('click', async (ev) => {
 main.addEventListener('change', (ev) => {
   const riga = ev.target.closest('.utente-riga');
   if (!riga) return;
-  const u = { ...utente(riga.dataset.email) };
-  if (ev.target.matches('[data-ruolo]')) u.role = ev.target.value;
-  if (ev.target.matches('[data-dev]')) {
-    const id = ev.target.dataset.dev;
-    u.devices = ev.target.checked ? [...u.devices, id] : u.devices.filter((x) => x !== id);
-  }
+  // si legge tutto dalla riga a video, non da "dati": con due clic rapidi "dati" non è ancora aggiornato
+  // e il secondo salvataggio cancellerebbe il primo
+  const u = { ...utente(riga.dataset.email), role: riga.querySelector('[data-ruolo]').value };
+  const caselle = riga.querySelectorAll('[data-dev]');
+  if (caselle.length) u.devices = [...caselle].filter((c) => c.checked).map((c) => c.dataset.dev);
   salvaUtente(u);
 });
 
