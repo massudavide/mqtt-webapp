@@ -1,0 +1,19 @@
+services:
+  webapp:
+    build: .
+    image: mqtt-webapp
+    container_name: mqtt-webapp
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0          # dentro il container deve ascoltare su tutte le interfacce
+      TZ: Europe/Rome        # i programmi settimanali usano l'ora locale
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+    logging:                 # log con "docker compose logs", al massimo 3 file da 1 MB
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"

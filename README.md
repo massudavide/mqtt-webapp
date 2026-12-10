@@ -14,6 +14,19 @@ npm start              # apre la pagina su http://127.0.0.1:8080
 npm test
 ```
 
+### Con Docker
+
+```sh
+cp .env.example .env        # compila broker, ADMIN_EMAIL e (per l'accesso da fuori) CF_TEAM_DOMAIN/CF_AUD
+docker compose up -d --build
+docker compose logs -f      # log del server
+```
+
+Il container riparte da solo (anche quando si riavvia Docker) e tiene i dati in `./data`.
+Dentro il container `HOST` è sempre `0.0.0.0`, quindi serve Cloudflare Access configurato:
+senza, il server si rifiuta di partire. Il fuso orario è `Europe/Rome` (lo usano i programmi settimanali).
+Dopo una modifica al codice: `docker compose up -d --build`.
+
 ## Come funziona
 
 - `server.js` si collega al broker, legge gli annunci `homeassistant/<tipo>/.../config` e lo stato dei dispositivi,
