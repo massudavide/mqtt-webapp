@@ -92,7 +92,9 @@ function interruttore(e, online) {
 
 function sensore(e) {
   let val = e.values.value ?? e.values.state;
-  if (e.component === 'binary_sensor') {
+  if (val == null) {
+    val = '–';  // nessun dato ancora: non mostrare "Chiuso"/"No" a caso
+  } else if (e.component === 'binary_sensor') {
     const on = String(val) === String(e.stateOn) || val === 1 || val === '1';
     val = e.deviceClass === 'opening' ? (on ? 'Aperto' : 'Chiuso') : (on ? 'Sì' : 'No');
   } else if (typeof val === 'number') {
