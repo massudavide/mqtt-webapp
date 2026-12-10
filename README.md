@@ -41,9 +41,19 @@ I dati sono salvati in `data/stato.json` (percorso modificabile con `DATA_FILE` 
 - Un dispositivo nuovo resta "in attesa" finché un admin non lo approva. "Rimuovi" lo nasconde e cancella
   i suoi timer e programmi; i messaggi sul broker non vengono toccati (Home Assistant continua a vederlo).
 
+## Accesso da fuori (Cloudflare Access)
+
+1. Nel tunnel Cloudflare aggiungi un host pubblico (es. `mqtt.tuodominio`) che punta a `http://IP-DEL-PC:8080`.
+2. In Zero Trust → Access crea un'applicazione per quell'host con una policy "email" per chi può entrare.
+3. Nel `.env` metti `CF_TEAM_DOMAIN` (es. `tuoteam.cloudflareaccess.com`) e `CF_AUD` (Application Audience tag).
+
+Il server verifica la firma del token `Cf-Access-Jwt-Assertion` di ogni richiesta e usa l'email contenuta.
+Per aggiungere un utente: inserisci la sua email **sia** nella policy di Cloudflare **sia** in Gestione.
+
 ## Sicurezza
 
-- Finché non c'è il login di Cloudflare Access, l'utente è quello del `.env` (`DEV_USER`, oppure `ADMIN_EMAIL`)
+- Senza `CF_TEAM_DOMAIN`/`CF_AUD` l'utente è quello del `.env` (`DEV_USER`, oppure `ADMIN_EMAIL`)
   e il server **si rifiuta di partire** se `HOST` non è `127.0.0.1`.
+- Con Cloudflare attivo ogni richiesta senza token valido riceve 403, anche da rete locale.
 - Le modifiche sono accettate solo come JSON e dalla stessa origine (protezione contro richieste da altri siti).
 - Le credenziali MQTT stanno solo in `.env`, escluso da git.

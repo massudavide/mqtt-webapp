@@ -16,18 +16,23 @@ const PUBLIC = path.join(__dirname, 'public');
 const FILE_DATI = process.env.DATA_FILE || path.join(__dirname, 'data', 'stato.json');
 const ADMIN_EMAIL = normalizza(process.env.ADMIN_EMAIL);
 const DEV_USER = normalizza(process.env.DEV_USER) || ADMIN_EMAIL;
+const CF_TEAM_DOMAIN = process.env.CF_TEAM_DOMAIN;  // es. nome.cloudflareaccess.com
+const CF_AUD = process.env.CF_AUD;                  // "Application Audience (AUD) Tag" dell'app in Cloudflare Access
+const CLOUDFLARE = !!(CF_TEAM_DOMAIN && CF_AUD);
 
 // ---- Avvio sicuro ----
-// Finché non c'è il login di Cloudflare (fase 4) l'utente è quello del .env: va bene solo su questo PC.
+// Con Cloudflare Access ogni richiesta deve portare un JWT valido. Senza, l'utente è quello del .env:
+// va bene solo su questo PC, quindi in rete il server non parte.
 const LOCALE = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
 if (!ADMIN_EMAIL) {
   console.error('Manca ADMIN_EMAIL nel .env: è l\'email dell\'amministratore');
   process.exit(1);
 }
-if (!LOCALE) {
-  console.error(`HOST=${HOST} esporrebbe la pagina in rete senza login: per ora usa HOST=127.0.0.1`);
+if (!LOCALE && !CLOUDFLARE) {
+  console.error(`HOST=${HOST} esporrebbe la pagina in rete senza login: imposta CF_TEAM_DOMAIN e CF_AUD, oppure HOST=127.0.0.1`);
   process.exit(1);
 }
+const emailCloudflare = CLOUDFLARE && require('./cloudflare').creaVerificatore({ teamDomain: CF_TEAM_DOMAIN, aud: CF_AUD });
 if (!process.env.MQTT_URL) {
   console.error('Manca MQTT_URL: copia .env.example in .env e compilalo');
   process.exit(1);
@@ -331,9 +336,10 @@ function approvaDispositivo({ id, approved }) {
 
 // ---- HTTP ----
 
-// Chi sta facendo la richiesta. Fase 4: email verificata da Cloudflare Access; per ora l'utente del .env.
-function identifica() {
-  return utenteDa(DEV_USER, dati.users, ADMIN_EMAIL);
+// Chi sta facendo la richiesta: email verificata da Cloudflare Access, oppure (solo in locale) l'utente del .env
+async function identifica(req) {
+  const email = CLOUDFLARE ? await emailCloudflare(req) : DEV_USER;
+  return utenteDa(email, dati.users, ADMIN_EMAIL);
 }
 
 const TIPI = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -366,7 +372,7 @@ async function api(req, res, url, utente) {
   const metodo = req.method;
 
   if (p === '/api/events' && metodo === 'GET') {
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
     res.write(`data: ${JSON.stringify(vista(utente))}\n\n`);
     const c = { res, email: utente.email };
     clientiSSE.add(c);
@@ -412,7 +418,13 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
 
   if (url.pathname.startsWith('/api/')) {
-    const utente = identifica(req);
+    let utente;
+    try {
+      utente = await identifica(req);
+    } catch (err) {  // es. chiavi di Cloudflare non scaricabili
+      console.error('Verifica accesso non riuscita:', err.message);
+      return json(res, 503, { error: 'verifica dell\'accesso non disponibile, riprova tra poco' });
+    }
     if (!utente) return json(res, 403, { error: 'non autorizzato: chiedi all\'amministratore di aggiungerti' });
     try {
       return await api(req, res, url, utente);
@@ -431,4 +443,4 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, HOST, () => console.log(`Web app su http://${HOST}:${PORT} (utente di sviluppo: ${DEV_USER})`));
+server.listen(PORT, HOST, () => console.log(`Web app su http://${HOST}:${PORT} - accesso: ${CLOUDFLARE ? `Cloudflare Access (${CF_TEAM_DOMAIN})` : `utente di sviluppo ${DEV_USER}`}`));
