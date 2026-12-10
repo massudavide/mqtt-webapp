@@ -1,0 +1,17 @@
+{
+  "name": "casa-webapp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web app per comandare i dispositivi ESP32 via MQTT",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "mqtt": "^5.17.0"
+  }
+}
