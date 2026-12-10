@@ -2,6 +2,7 @@
 const lista = document.getElementById('lista');
 const conn = document.getElementById('conn');
 const utente = document.getElementById('utente');
+const gestione = document.getElementById('gestione');
 const avviso = document.getElementById('avviso');
 
 const NOMI = {
@@ -259,8 +260,8 @@ function disegna() {
   conn.textContent = stato.mqtt ? 'Collegato' : 'Broker non raggiungibile';
   conn.classList.toggle('ko', !stato.mqtt);
   const admin = stato.me?.role === 'admin';
-  utente.hidden = !stato.me;
-  utente.innerHTML = stato.me ? `<span>${esc(stato.me.email)}</span>${admin ? '<a href="/admin.html">Gestione</a>' : ''}` : '';
+  utente.textContent = stato.me?.email || '';
+  gestione.hidden = !admin;
   if (!stato.devices.length) {
     const msg = !stato.mqtt ? 'In attesa del broker MQTT…'
       : admin ? 'Nessun dispositivo approvato. I nuovi dispositivi compaiono in <a href="/admin.html">Gestione</a>, dove puoi approvarli.'

@@ -22,6 +22,20 @@ button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .conn::before { content: "●"; margin-right: 6px; }
 .conn.ko { color: var(--ko); }
 
+/* intestazione della pagina principale: titolo, stato ed email sotto, pulsante tondo a destra */
+.testata { align-items: center; gap: 12px; }
+.titoli { min-width: 0; }
+.sottotitolo { display: flex; align-items: baseline; gap: 6px; margin: 4px 0 0; font-size: .85rem; color: var(--tenue); min-width: 0; }
+.sottotitolo .conn { flex: none; color: var(--tenue); }
+.sottotitolo .conn::before { color: var(--ok); }
+.sottotitolo .conn.ko, .sottotitolo .conn.ko::before { color: var(--ko); }
+.email { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.email:not(:empty)::before { content: "·"; margin-right: 6px; }
+.tondo { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--card); color: var(--testo); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+.tondo:active { transform: scale(.94); }
+.tondo svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
 .lista { display: grid; gap: 14px; max-width: 640px; margin: 0 auto; padding: 8px 16px 32px; }
 .vuoto { color: var(--tenue); text-align: center; padding: 48px 16px; }
 
