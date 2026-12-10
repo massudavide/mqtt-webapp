@@ -33,7 +33,17 @@ Li esegue il server, anche a pagina chiusa, con l'orario del PC su cui gira.
 
 I dati sono salvati in `data/stato.json` (percorso modificabile con `DATA_FILE` nel `.env`).
 
+## Utenti e permessi
+
+- `ADMIN_EMAIL` (nel `.env`) è sempre amministratore. Gli altri utenti si aggiungono dalla pagina **Gestione** (`/admin.html`).
+- **Admin**: vede tutti i dispositivi approvati, approva i nuovi, gestisce utenti e permessi.
+- **Utente**: vede e comanda (timer e programmi compresi) solo i dispositivi che gli sono assegnati.
+- Un dispositivo nuovo resta "in attesa" finché un admin non lo approva. "Rimuovi" lo nasconde e cancella
+  i suoi timer e programmi; i messaggi sul broker non vengono toccati (Home Assistant continua a vederlo).
+
 ## Sicurezza
 
-Il server non ha ancora un login: di default ascolta solo su `127.0.0.1`. Non esporlo in rete finché l'accesso non è protetto.
-Le credenziali MQTT stanno solo in `.env`, escluso da git.
+- Finché non c'è il login di Cloudflare Access, l'utente è quello del `.env` (`DEV_USER`, oppure `ADMIN_EMAIL`)
+  e il server **si rifiuta di partire** se `HOST` non è `127.0.0.1`.
+- Le modifiche sono accettate solo come JSON e dalla stessa origine (protezione contro richieste da altri siti).
+- Le credenziali MQTT stanno solo in `.env`, escluso da git.

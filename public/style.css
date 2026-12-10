@@ -92,3 +92,27 @@ button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 .giorni button { flex: 1; border: 0; border-radius: 10px; min-height: 40px; background: var(--seg); color: var(--tenue); font-size: .85rem; }
 .giorni button[aria-pressed="true"] { background: var(--testo); color: var(--bg); }
 [hidden] { display: none !important; }
+
+/* ---- utente e gestione ---- */
+a { color: var(--acc); }
+.utente { display: flex; justify-content: space-between; gap: 12px; max-width: 640px; margin: 0 auto; padding: 0 16px 4px; font-size: .85rem; color: var(--tenue); }
+.utente a, .indietro { font-weight: 500; text-decoration: none; }
+.nota { font-size: .85rem; color: var(--tenue); margin: 0 0 8px; }
+.elenco { list-style: none; margin: 0; padding: 0; }
+.elenco > li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--linea); }
+.elenco > li:last-child { border-bottom: 0; }
+.elenco > li > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.elenco small { font-size: .8rem; color: var(--tenue); }
+.nuovo { font-style: normal; color: var(--acc); font-weight: 600; }
+.utente-riga { display: grid !important; gap: 8px; }
+.utente-riga .testa { display: flex; align-items: center; gap: 8px; }
+.utente-riga .testa b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.permessi { display: flex; flex-wrap: wrap; gap: 6px; }
+.permessi label { display: flex; align-items: center; gap: 6px; background: var(--seg); border-radius: 10px; padding: 6px 10px; font-size: .9rem; cursor: pointer; }
+.card select, .card input[type=email] { font: inherit; color: inherit; background: var(--seg); border: 0; border-radius: 10px; padding: 8px 10px; min-height: 40px; }
+.nuovo-utente { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 10px; }
+.nuovo-utente input { flex: 1; min-width: 180px; }
+.primario, .secondario { border: 0; border-radius: 10px; min-height: 40px; padding: 8px 14px; font-weight: 500; }
+.primario { background: var(--acc); color: var(--acc-testo); }
+.secondario { background: var(--seg); }
+.pericolo { background: var(--ko) !important; color: #fff !important; }

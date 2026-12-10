@@ -1,6 +1,7 @@
 // Pagina: riceve lo stato dal server (SSE) e manda i comandi con POST /api/command.
 const lista = document.getElementById('lista');
 const conn = document.getElementById('conn');
+const utente = document.getElementById('utente');
 const avviso = document.getElementById('avviso');
 
 const NOMI = {
@@ -187,8 +188,14 @@ const ORDINE = { climate: 0, light: 1, switch: 2, sensor: 3, binary_sensor: 4 };
 function disegna() {
   conn.textContent = stato.mqtt ? 'Collegato' : 'Broker non raggiungibile';
   conn.classList.toggle('ko', !stato.mqtt);
+  const admin = stato.me?.role === 'admin';
+  utente.hidden = !stato.me;
+  utente.innerHTML = stato.me ? `<span>${esc(stato.me.email)}</span>${admin ? '<a href="/admin.html">Gestione</a>' : ''}` : '';
   if (!stato.devices.length) {
-    lista.innerHTML = `<p class="vuoto">${stato.mqtt ? 'Nessun dispositivo trovato. I dispositivi compaiono qui quando si annunciano via MQTT.' : 'In attesa del broker MQTT…'}</p>`;
+    const msg = !stato.mqtt ? 'In attesa del broker MQTT…'
+      : admin ? 'Nessun dispositivo approvato. I nuovi dispositivi compaiono in <a href="/admin.html">Gestione</a>, dove puoi approvarli.'
+        : 'Nessun dispositivo assegnato al tuo account. Chiedi all’amministratore.';
+    lista.innerHTML = `<p class="vuoto">${msg}</p>`;
     return;
   }
   // i pannelli non cambiati restano gli stessi elementi: non si perde quello che si sta compilando
@@ -282,7 +289,21 @@ lista.addEventListener('submit', async (ev) => {
   }
 });
 
-function collega() {
+async function collega() {
+  // prima una richiesta normale: EventSource non dice perché fallisce (es. utente non autorizzato)
+  try {
+    const r = await fetch('/api/devices');
+    if (!r.ok) {
+      lista.innerHTML = `<p class="vuoto">${esc((await r.json()).error || 'Accesso non riuscito')}</p>`;
+      conn.textContent = 'Accesso negato';
+      conn.classList.add('ko');
+      return;
+    }
+  } catch {
+    conn.textContent = 'Server non raggiungibile';
+    conn.classList.add('ko');
+    return void setTimeout(collega, 5000);
+  }
   const es = new EventSource('/api/events');
   es.onmessage = (m) => { stato = JSON.parse(m.data); disegna(); };
   es.onerror = () => { conn.textContent = 'Server non raggiungibile'; conn.classList.add('ko'); };

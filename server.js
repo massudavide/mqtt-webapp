@@ -7,30 +7,51 @@ const mqtt = require('mqtt');
 const { randomUUID } = require('node:crypto');
 const { creaEntita, leggiValore, preparaComando } = require('./discovery');
 const { validaTimer, validaProgramma, eventiProgrammi, timerDovuti } = require('./programmi');
+const { utenteDa, validaUtente, puoUsare, normalizza } = require('./utenti');
 
 const PORT = Number(process.env.PORT || 8080);
-const HOST = process.env.HOST || '127.0.0.1';  // solo questo PC finché non c'è il login (fase 3/4)
+const HOST = process.env.HOST || '127.0.0.1';
 const DISCOVERY = process.env.DISCOVERY_PREFIX || 'homeassistant';
 const PUBLIC = path.join(__dirname, 'public');
 const FILE_DATI = process.env.DATA_FILE || path.join(__dirname, 'data', 'stato.json');
+const ADMIN_EMAIL = normalizza(process.env.ADMIN_EMAIL);
+const DEV_USER = normalizza(process.env.DEV_USER) || ADMIN_EMAIL;
+
+// ---- Avvio sicuro ----
+// Finché non c'è il login di Cloudflare (fase 4) l'utente è quello del .env: va bene solo su questo PC.
+const LOCALE = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
+if (!ADMIN_EMAIL) {
+  console.error('Manca ADMIN_EMAIL nel .env: è l\'email dell\'amministratore');
+  process.exit(1);
+}
+if (!LOCALE) {
+  console.error(`HOST=${HOST} esporrebbe la pagina in rete senza login: per ora usa HOST=127.0.0.1`);
+  process.exit(1);
+}
+if (!process.env.MQTT_URL) {
+  console.error('Manca MQTT_URL: copia .env.example in .env e compilalo');
+  process.exit(1);
+}
 
 const entita = new Map();       // id entità -> entità normalizzata (da discovery.js)
 const ultimi = new Map();       // topic -> ultimo payload ricevuto
 const iscritti = new Set();     // topic di stato già sottoscritti
-const clientiSSE = new Set();
+const clientiSSE = new Set();   // { res, email }
 
-// ---- Dati salvati: timer, programmi, ultima modalità dei termostati ----
+// ---- Dati salvati: utenti, dispositivi approvati, timer, programmi, ultima modalità ----
+
+const VUOTO = () => ({ users: [], devices: {}, timers: [], programs: [], lastMode: {} });
 
 function carica() {
   try {
-    return { timers: [], programs: [], lastMode: {}, ...JSON.parse(fs.readFileSync(FILE_DATI, 'utf8')) };
+    return { ...VUOTO(), ...JSON.parse(fs.readFileSync(FILE_DATI, 'utf8')) };
   } catch (err) {
     if (err.code !== 'ENOENT') {  // file rovinato: lo mette da parte invece di sovrascriverlo
       const copia = `${FILE_DATI}.rotto-${Date.now()}`;
       fs.renameSync(FILE_DATI, copia);
       console.error('stato.json non leggibile, spostato in', copia);
     }
-    return { timers: [], programs: [], lastMode: {} };
+    return VUOTO();
   }
 }
 const dati = carica();
@@ -42,12 +63,10 @@ function salva() {
   fs.renameSync(FILE_DATI + '.tmp', FILE_DATI);
 }
 
+const approvati = () => new Set(Object.keys(dati.devices).filter((id) => dati.devices[id].approved));
+
 // ---- MQTT ----
 
-if (!process.env.MQTT_URL) {
-  console.error('Manca MQTT_URL: copia .env.example in .env e compilalo');
-  process.exit(1);
-}
 const client = mqtt.connect(process.env.MQTT_URL, {
   username: process.env.MQTT_USER || undefined,
   password: process.env.MQTT_PASS || undefined,
@@ -100,7 +119,8 @@ function online(e) {
   return ultimi.get(e.availability.topic) === e.availability.on;
 }
 
-function dispositivi() {
+// Tutti i dispositivi visti sul broker, senza filtri
+function tuttiIDispositivi() {
   const devs = new Map();
   for (const e of entita.values()) {
     const valori = {};
@@ -122,11 +142,20 @@ function dispositivi() {
       schedulable: !!campoAccensione(e),
     });
   }
+  return [...devs.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Quello che può vedere un utente: solo i suoi dispositivi, e timer/programmi di quei dispositivi
+function vista(utente) {
+  const ok = approvati();
+  const devices = tuttiIDispositivi().filter((d) => puoUsare(utente, d.id, ok));
+  const mie = new Set(devices.flatMap((d) => d.entities.map((e) => e.id)));
   return {
+    me: { email: utente.email, role: utente.role },
     mqtt: client.connected,
-    devices: [...devs.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    timers: dati.timers,
-    programs: dati.programs,
+    devices,
+    timers: dati.timers.filter((t) => mie.has(t.entity)),
+    programs: dati.programs.filter((p) => mie.has(p.entity)),
   };
 }
 
@@ -136,8 +165,11 @@ function aggiorna() {
   if (timerAggiorna) return;
   timerAggiorna = setTimeout(() => {
     timerAggiorna = null;
-    const dati = `data: ${JSON.stringify(dispositivi())}\n\n`;
-    for (const res of clientiSSE) res.write(dati);
+    for (const c of clientiSSE) {
+      const u = utenteDa(c.email, dati.users, ADMIN_EMAIL);
+      if (!u) { c.res.end(); continue; }  // utente rimosso nel frattempo: chiude la connessione
+      c.res.write(`data: ${JSON.stringify(vista(u))}\n\n`);
+    }
   }, 150);
 }
 
@@ -205,42 +237,109 @@ function controllaProgrammi() {
 }
 setInterval(controllaProgrammi, 15000);
 
-// ---- Gestione di timer e programmi dalla pagina ----
+// ---- Permessi ----
 
-function richiediProgrammabile(entity) {
+class Vietato extends Error {}
+
+// L'entità deve esistere e appartenere a un dispositivo che l'utente può usare
+function richiediEntita(utente, entity) {
   const e = entita.get(entity);
-  if (!e || !campoAccensione(e)) throw new Error('dispositivo non programmabile');
+  if (!e || !puoUsare(utente, e.device.id, approvati())) throw new Vietato('dispositivo non disponibile');
+  return e;
 }
 
-function creaTimer(corpo) {
-  richiediProgrammabile(corpo.entity);
+function richiediProgrammabile(utente, entity) {
+  if (!campoAccensione(richiediEntita(utente, entity))) throw new Error('dispositivo non programmabile');
+}
+
+// ---- Timer e programmi dalla pagina ----
+
+function creaTimer(utente, corpo) {
+  richiediProgrammabile(utente, corpo.entity);
   const quanti = dati.timers.filter((t) => t.entity === corpo.entity).length;
   const t = { id: randomUUID(), ...validaTimer(corpo, quanti) };
   dati.timers.push(t);
   return t;
 }
 
-function salvaProgramma(corpo) {
-  richiediProgrammabile(corpo.entity);
-  const altri = dati.programs.filter((p) => p.id !== corpo.id);  // con id: modifica di un programma esistente
-  if (corpo.id && altri.length === dati.programs.length) throw new Error('programma non trovato');
+function salvaProgramma(utente, corpo) {
+  richiediProgrammabile(utente, corpo.entity);
+  const esistente = corpo.id && dati.programs.find((p) => p.id === corpo.id);  // con id: modifica
+  if (corpo.id && !esistente) throw new Error('programma non trovato');
+  if (esistente) richiediEntita(utente, esistente.entity);  // non si modificano i programmi di altri dispositivi
+  const altri = dati.programs.filter((p) => p.id !== corpo.id);
   const p = { id: corpo.id || randomUUID(), ...validaProgramma(corpo, altri.filter((x) => x.entity === corpo.entity).length) };
   dati.programs = [...altri, p];
   return p;
 }
 
-function elimina(lista, id) {
-  const prima = dati[lista].length;
+function elimina(utente, lista, id) {
+  const voce = dati[lista].find((x) => x.id === id);
+  if (!voce) throw new Error('non trovato');
+  if (entita.has(voce.entity)) richiediEntita(utente, voce.entity);
+  else if (utente.role !== 'admin') throw new Vietato('dispositivo non disponibile');  // dispositivo sparito: solo admin
   dati[lista] = dati[lista].filter((x) => x.id !== id);
-  if (dati[lista].length === prima) throw new Error('non trovato');
+}
+
+// ---- Gestione (solo admin) ----
+
+function vistaAdmin() {
+  const visti = new Map(tuttiIDispositivi().map((d) => [d.id, d]));
+  const ids = new Set([...visti.keys(), ...Object.keys(dati.devices)]);
+  return {
+    adminEmail: ADMIN_EMAIL,
+    users: dati.users,
+    devices: [...ids].map((id) => ({
+      id,
+      name: visti.get(id)?.name || dati.devices[id]?.name || id,
+      model: visti.get(id)?.model || null,
+      online: visti.get(id)?.online || false,
+      seen: visti.has(id),
+      approved: !!dati.devices[id]?.approved,
+    })).sort((a, b) => a.approved - b.approved || a.name.localeCompare(b.name)),  // prima quelli in attesa
+  };
+}
+
+function salvaUtente(corpo) {
+  const u = validaUtente(corpo, new Set(Object.keys(dati.devices)));
+  if (u.email === ADMIN_EMAIL) throw new Error('l\'amministratore principale si cambia solo nel .env');
+  dati.users = [...dati.users.filter((x) => x.email !== u.email), u].sort((a, b) => a.email.localeCompare(b.email));
+  return u;
+}
+
+function eliminaUtente(email) {
+  const prima = dati.users.length;
+  dati.users = dati.users.filter((u) => u.email !== normalizza(email));
+  if (dati.users.length === prima) throw new Error('utente non trovato');
+}
+
+// Approva o nasconde un dispositivo. Nasconderlo cancella i suoi timer/programmi e lo toglie agli utenti.
+// I messaggi sul broker non vengono toccati: Home Assistant continua a vederlo.
+function approvaDispositivo({ id, approved }) {
+  const d = tuttiIDispositivi().find((x) => x.id === id);
+  if (!d && !dati.devices[id]) throw new Error('dispositivo sconosciuto');
+  if (approved) {
+    dati.devices[id] = { approved: true, name: d?.name || dati.devices[id]?.name || id };
+    return;
+  }
+  const sue = new Set([...entita.values()].filter((e) => e.device.id === id).map((e) => e.id));
+  dati.timers = dati.timers.filter((t) => !sue.has(t.entity));
+  dati.programs = dati.programs.filter((p) => !sue.has(p.entity));
+  dati.users = dati.users.map((u) => ({ ...u, devices: u.devices.filter((x) => x !== id) }));
+  delete dati.devices[id];
 }
 
 // ---- HTTP ----
 
+// Chi sta facendo la richiesta. Fase 4: email verificata da Cloudflare Access; per ora l'utente del .env.
+function identifica() {
+  return utenteDa(DEV_USER, dati.users, ADMIN_EMAIL);
+}
+
 const TIPI = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 function json(res, code, obj) {
-  res.writeHead(code, { 'content-type': 'application/json' });
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
 
@@ -255,44 +354,70 @@ function leggiCorpo(req) {
   });
 }
 
+// Contro le richieste partite da altri siti: le modifiche arrivano solo come JSON e dalla stessa origine
+function richiestaAffidabile(req) {
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) return false;
+  const origin = req.headers.origin;
+  return !origin || new URL(origin).host === req.headers.host;
+}
+
+async function api(req, res, url, utente) {
+  const p = url.pathname;
+  const metodo = req.method;
+
+  if (p === '/api/events' && metodo === 'GET') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    res.write(`data: ${JSON.stringify(vista(utente))}\n\n`);
+    const c = { res, email: utente.email };
+    clientiSSE.add(c);
+    const ping = setInterval(() => res.write(': ping\n\n'), 25000);  // tiene viva la connessione dietro i proxy
+    req.on('close', () => { clearInterval(ping); clientiSSE.delete(c); });
+    return;
+  }
+  if (p === '/api/devices' && metodo === 'GET') return json(res, 200, vista(utente));
+  if (p === '/api/admin' && metodo === 'GET') {
+    if (utente.role !== 'admin') throw new Vietato('riservato agli amministratori');
+    return json(res, 200, vistaAdmin());
+  }
+
+  if (metodo !== 'POST' && metodo !== 'DELETE') return json(res, 405, { error: 'metodo non permesso' });
+  if (!richiestaAffidabile(req)) return json(res, 403, { error: 'richiesta non permessa' });
+  const corpo = metodo === 'POST' ? await leggiCorpo(req) : {};
+  let m;
+  let risultato;
+
+  if (p === '/api/command' && metodo === 'POST') {
+    richiediEntita(utente, corpo.entity);
+    eseguiComando(corpo);
+    return json(res, 200, { ok: true });
+  } else if ((m = /^\/api\/(timers|programs)(?:\/([\w-]+))?$/.exec(p))) {
+    if (metodo === 'POST' && !m[2]) risultato = m[1] === 'timers' ? creaTimer(utente, corpo) : salvaProgramma(utente, corpo);
+    else if (metodo === 'DELETE' && m[2]) elimina(utente, m[1], m[2]);
+    else return json(res, 405, { error: 'metodo non permesso' });
+  } else if ((m = /^\/api\/admin\/(users|devices)(?:\/([^/]+))?$/.exec(p))) {
+    if (utente.role !== 'admin') throw new Vietato('riservato agli amministratori');
+    if (m[1] === 'users' && metodo === 'POST' && !m[2]) risultato = salvaUtente(corpo);
+    else if (m[1] === 'users' && metodo === 'DELETE' && m[2]) eliminaUtente(decodeURIComponent(m[2]));
+    else if (m[1] === 'devices' && metodo === 'POST' && !m[2]) approvaDispositivo(corpo);
+    else return json(res, 405, { error: 'metodo non permesso' });
+  } else {
+    return json(res, 404, { error: 'non trovato' });
+  }
+  salva();
+  aggiorna();
+  return json(res, 200, { ok: true, ...(risultato && { item: risultato }) });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
 
-  if (url.pathname === '/api/events' && req.method === 'GET') {
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-    res.write(`data: ${JSON.stringify(dispositivi())}\n\n`);
-    clientiSSE.add(res);
-    const ping = setInterval(() => res.write(': ping\n\n'), 25000);  // tiene viva la connessione dietro i proxy
-    req.on('close', () => { clearInterval(ping); clientiSSE.delete(res); });
-    return;
-  }
-  if (url.pathname === '/api/devices' && req.method === 'GET') return json(res, 200, dispositivi());
-  if (url.pathname === '/api/command' && req.method === 'POST') {
+  if (url.pathname.startsWith('/api/')) {
+    const utente = identifica(req);
+    if (!utente) return json(res, 403, { error: 'non autorizzato: chiedi all\'amministratore di aggiungerti' });
     try {
-      eseguiComando(await leggiCorpo(req));
-      return json(res, 200, { ok: true });
+      return await api(req, res, url, utente);
     } catch (err) {
-      return json(res, 400, { error: err.message });
-    }
-  }
-  // POST /api/timers, POST /api/programs, DELETE /api/timers/<id>, DELETE /api/programs/<id>
-  const m = /^\/api\/(timers|programs)(?:\/([\w-]+))?$/.exec(url.pathname);
-  if (m) {
-    try {
-      let risultato;
-      if (req.method === 'POST' && !m[2]) {
-        const corpo = await leggiCorpo(req);
-        risultato = m[1] === 'timers' ? creaTimer(corpo) : salvaProgramma(corpo);
-      } else if (req.method === 'DELETE' && m[2]) {
-        elimina(m[1], m[2]);
-      } else {
-        return json(res, 405, { error: 'metodo non permesso' });
-      }
-      salva();
-      aggiorna();
-      return json(res, 200, { ok: true, ...(risultato && { item: risultato }) });
-    } catch (err) {
-      return json(res, 400, { error: err.message });
+      return json(res, err instanceof Vietato ? 403 : 400, { error: err.message });
     }
   }
 
@@ -306,4 +431,4 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, HOST, () => console.log(`Web app su http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
+server.listen(PORT, HOST, () => console.log(`Web app su http://${HOST}:${PORT} (utente di sviluppo: ${DEV_USER})`));
