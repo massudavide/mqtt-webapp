@@ -41,6 +41,10 @@ I dati sono salvati in `data/stato.json` (percorso modificabile con `DATA_FILE` 
 - Un dispositivo nuovo resta "in attesa" finché un admin non lo approva. "Rimuovi" lo nasconde e cancella
   i suoi timer e programmi; i messaggi sul broker non vengono toccati (Home Assistant continua a vederlo).
 
+## Nuovi dispositivi
+
+Vedi [GUIDA-ESP32.md](GUIDA-ESP32.md): cosa deve pubblicare un ESP32 per comparire da solo, con uno sketch d'esempio.
+
 ## Accesso da fuori (Cloudflare Access)
 
 1. Nel tunnel Cloudflare aggiungi un host pubblico (es. `mqtt.tuodominio`) che punta a `http://IP-DEL-PC:8080`.
