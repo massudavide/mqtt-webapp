@@ -58,6 +58,61 @@ Altri componenti (button, number, select…) vengono ignorati dalla web app ma r
    non partono (senza errori visibili).
 5. Niente password nel codice committato: usa un file escluso da git (come `arduino_secrets.h`).
 
+## Sicurezza del broker: un utente MQTT per ogni scheda
+
+Web app e Home Assistant si fidano di quello che arriva sul broker. Se tutte le schede usano lo
+stesso utente MQTT, una scheda compromessa (o chi legge la password dal firmware) può spacciarsi
+per un'altra: annunci falsi, stati falsi, comandi. Con le ACL di Mosquitto ogni scheda scrive
+solo sui propri topic; HA e web app continuano a vedere e comandare tutto.
+
+1. **Un utente per scheda, con nome uguale all'id della scheda** (es. `presa_a1b2c3`, quello
+   stampato sul monitor seriale all'avvio). Add-on Mosquitto → Configurazione → `logins`:
+   ```yaml
+   logins:
+     - username: presa_a1b2c3
+       password: una-password-diversa-per-scheda
+     - username: webapp
+       password: password-della-web-app
+   ```
+   Nello sketch metti quell'utente e quella password (`MQTT_USER`, `MQTT_PASS`); nel `.env` della
+   web app `MQTT_USER=webapp`.
+2. **Attiva le ACL.** Sempre nella configurazione dell'add-on:
+   ```yaml
+   customize:
+     active: true
+     folder: mosquitto
+   ```
+   e crea, con l'add-on File editor o Samba, il file `/share/mosquitto/acl.conf`:
+   ```
+   acl_file /share/mosquitto/accesscontrollist
+   ```
+   e il file `/share/mosquitto/accesscontrollist`:
+   ```
+   # utenti interni di Home Assistant e degli add-on: tutto
+   user homeassistant
+   topic readwrite #
+
+   user addons
+   topic readwrite #
+
+   # la web app: legge tutto e pubblica i comandi
+   user webapp
+   topic readwrite #
+
+   # ogni scheda (%u = il suo utente): solo i propri topic
+   pattern readwrite %u/#
+   pattern write homeassistant/+/%u/#
+   ```
+   Se usi altri utenti (es. per Zigbee2MQTT o per MQTT Explorer) aggiungi anche loro con
+   `topic readwrite #`, altrimenti smettono di funzionare.
+3. **Riavvia l'add-on** e controlla il suo registro: non devono comparire errori di lettura del file.
+4. **Prova con una scheda sola** prima di passare alle altre: deve tornare online in HA e nella
+   web app e rispondere ai comandi. Le schede ancora con l'utente condiviso restano escluse
+   dalle regole `pattern` (il loro utente non coincide con l'id): aggiornale una alla volta.
+
+Il controllo si basa sul **nome utente**, non sul client id: il client id lo sceglie la scheda,
+quindi non dimostra niente.
+
 ## Dopo la prima accensione
 
 1. La scheda compare in **Gestione** come "in attesa".

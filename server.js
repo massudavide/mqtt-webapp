@@ -414,7 +414,26 @@ async function api(req, res, url, utente) {
   return json(res, 200, { ok: true, ...(risultato && { item: risultato }) });
 }
 
+// Le pagine non hanno script né stili inline: la CSP blocca qualsiasi codice iniettato nell'HTML
+const SICUREZZA = {
+  'content-security-policy': "default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'same-origin',
+};
+
+// Senza Cloudflare chiunque raggiunga il server è admin: solo nomi locali, contro il "DNS rebinding"
+// (un sito esterno che fa puntare il suo dominio a 127.0.0.1 per parlare con questo server)
+function hostLocale(req) {
+  try {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(`http://${req.headers.host}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(SICUREZZA)) res.setHeader(k, v);
+  if (!CLOUDFLARE && !hostLocale(req)) return json(res, 403, { error: 'host non permesso' });
   const url = new URL(req.url, 'http://x');
 
   if (url.pathname.startsWith('/api/')) {
@@ -429,7 +448,11 @@ const server = http.createServer(async (req, res) => {
     try {
       return await api(req, res, url, utente);
     } catch (err) {
-      return json(res, err instanceof Vietato ? 403 : 400, { error: err.message });
+      if (err instanceof Vietato) return json(res, 403, { error: err.message });
+      // i nostri errori (new Error) hanno messaggi per l'utente; TypeError & co. sono bug: restano nel log
+      if (err.constructor === Error) return json(res, 400, { error: err.message });
+      console.error('Errore interno:', req.method, url.pathname, err);
+      return json(res, 500, { error: 'errore interno, riprova' });
     }
   }
 

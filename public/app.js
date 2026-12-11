@@ -58,7 +58,7 @@ function climate(e, online) {
         <span class="sotto">${v.humidity != null ? `Umidità ${num(v.humidity, 0)}%` : ''}</span>
         <span class="azione">${esc(NOMI.action[v.action] || v.action || '')}</span>
       </div>
-      <button class="power" ${dis} data-e="${e.id}" data-f="power" data-v="${acceso ? 'off' : 'on'}"
+      <button class="power" ${dis} data-e="${esc(e.id)}" data-f="power" data-v="${acceso ? 'off' : 'on'}"
         aria-pressed="${acceso}" aria-label="${acceso ? 'Spegni' : 'Accendi'}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M6.3 6.6a8 8 0 1 0 11.4 0"/></svg>
       </button>
@@ -67,9 +67,9 @@ function climate(e, online) {
     <div class="riga">
       <span>Temperatura</span>
       <div class="passo">
-        <button ${dis} data-e="${e.id}" data-step="-1" aria-label="Diminuisci">−</button>
+        <button ${dis} data-e="${esc(e.id)}" data-step="-1" aria-label="Diminuisci">−</button>
         <output>${num(target)}°</output>
-        <button ${dis} data-e="${e.id}" data-step="1" aria-label="Aumenta">+</button>
+        <button ${dis} data-e="${esc(e.id)}" data-step="1" aria-label="Aumenta">+</button>
       </div>
     </div>` : ''}
     ${modi.length > 1 && e.commands.includes('mode') ? scelta('Modalità', e, 'mode', modi, acceso ? v.mode : null, NOMI.mode, dis) : ''}
@@ -81,7 +81,7 @@ function scelta(etichetta, e, campo, valori, attivo, nomi, dis) {
     <div class="riga">
       <span>${etichetta}</span>
       <div class="segmenti" role="group" aria-label="${etichetta}">
-        ${valori.map((m) => `<button ${dis} data-e="${e.id}" data-f="${campo}" data-v="${esc(m)}"
+        ${valori.map((m) => `<button ${dis} data-e="${esc(e.id)}" data-f="${campo}" data-v="${esc(m)}"
           aria-pressed="${m === attivo}">${esc(nomi[m] || m)}</button>`).join('')}
       </div>
     </div>`;
@@ -93,7 +93,7 @@ function interruttore(e, online) {
     <div class="riga">
       <span>${esc(e.name || (e.component === 'light' ? 'Luce' : 'Interruttore'))}</span>
       <button class="switch" role="switch" aria-checked="${on}" ${online ? '' : 'disabled'}
-        data-e="${e.id}" data-f="state" data-v="${on ? 'off' : 'on'}"><span></span></button>
+        data-e="${esc(e.id)}" data-f="state" data-v="${on ? 'off' : 'on'}"><span></span></button>
     </div>`;
 }
 
@@ -151,7 +151,7 @@ function tessera(d) {
         <small>${esc(riassunto(d, p))}${n ? ` · ⏱ ${n}` : ''}</small>
       </span>
       ${p ? `<button class="switch" role="switch" aria-checked="${on}" aria-label="${on ? 'Spegni' : 'Accendi'} ${esc(d.name)}"
-        ${d.online ? '' : 'disabled'} data-e="${p.id}" data-f="${p.component === 'climate' ? 'power' : 'state'}"
+        ${d.online ? '' : 'disabled'} data-e="${esc(p.id)}" data-f="${p.component === 'climate' ? 'power' : 'state'}"
         data-v="${on ? 'off' : 'on'}"><span></span></button>` : ''}
     </article>`;
 }
@@ -174,7 +174,7 @@ function dettaglio(d) {
   return `
     ${grande ? `
     <div class="hero">
-      <button class="power enorme" ${d.online ? '' : 'disabled'} data-e="${p.id}" data-f="state" data-v="${on ? 'off' : 'on'}"
+      <button class="power enorme" ${d.online ? '' : 'disabled'} data-e="${esc(p.id)}" data-f="state" data-v="${on ? 'off' : 'on'}"
         aria-pressed="${on}" aria-label="${on ? 'Spegni' : 'Accendi'}">${svg(POWER)}</button>
       <span>${on ? 'Acceso' : 'Spento'}</span>
     </div>` : ''}
@@ -211,7 +211,7 @@ function pannello(e, titolo) {
   const sig = JSON.stringify([titolo, timers, progs]);
   const n = timers.length + progs.filter((p) => p.enabled).length;
   return `
-    <details class="prog" data-pann="${e.id}" data-sig="${esc(sig)}" ${aperti.has(e.id) ? 'open' : ''}>
+    <details class="prog" data-pann="${esc(e.id)}" data-sig="${esc(sig)}" ${aperti.has(e.id) ? 'open' : ''}>
       <summary>${esc(titolo)}<span class="conta">${n ? `${n} attiv${n === 1 ? 'o' : 'i'}` : ''}</span></summary>
 
       <h3>Timer</h3>
@@ -219,9 +219,9 @@ function pannello(e, titolo) {
         <li><span><b>${t.action === 'on' ? 'Accende' : 'Spegne'}</b> ${quando(t.at)}</span>
           <button type="button" class="x" data-del="timers/${t.id}" aria-label="Elimina timer">✕</button></li>`).join('')}</ul>` : ''}
       <div class="rapidi">
-        ${[30, 60, 120].map((m) => `<button type="button" data-quick="${m}" data-e="${e.id}">Spegni tra ${m < 60 ? m + ' min' : m / 60 + ' h'}</button>`).join('')}
+        ${[30, 60, 120].map((m) => `<button type="button" data-quick="${m}" data-e="${esc(e.id)}">Spegni tra ${m < 60 ? m + ' min' : m / 60 + ' h'}</button>`).join('')}
       </div>
-      <form class="f-timer" data-e="${e.id}">
+      <form class="f-timer" data-e="${esc(e.id)}">
         <select name="azione" aria-label="Azione"><option value="on">Accendi</option><option value="off">Spegni</option></select>
         <select name="tipo" aria-label="Quando"><option value="alle">alle</option><option value="tra">tra</option></select>
         <input name="ora" type="time" required aria-label="Ora">
@@ -236,7 +236,7 @@ function pannello(e, titolo) {
             <button type="button" class="switch piccolo" role="switch" aria-checked="${p.enabled}" data-prog="${p.id}" aria-label="Attivo"><span></span></button>
             <button type="button" class="x" data-del="programs/${p.id}" aria-label="Elimina programma">✕</button>
           </span></li>`).join('')}</ul>` : ''}
-      <form class="f-prog" data-e="${e.id}">
+      <form class="f-prog" data-e="${esc(e.id)}">
         <div class="giorni" role="group" aria-label="Giorni">
           ${GIORNI.map(([g, nome]) => `<button type="button" data-day="${g}" aria-pressed="${g >= 1 && g <= 5}">${nome}</button>`).join('')}
         </div>

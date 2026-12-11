@@ -72,5 +72,12 @@ Per aggiungere un utente: inserisci la sua email **sia** nella policy di Cloudfl
 - Senza `CF_TEAM_DOMAIN`/`CF_AUD` l'utente è quello del `.env` (`DEV_USER`, oppure `ADMIN_EMAIL`)
   e il server **si rifiuta di partire** se `HOST` non è `127.0.0.1`.
 - Con Cloudflare attivo ogni richiesta senza token valido riceve 403, anche da rete locale.
+- Senza Cloudflare il server risponde solo a `localhost`, `127.0.0.1` e `[::1]`: un sito esterno
+  che fa puntare il suo dominio a questo PC ("DNS rebinding") riceve 403.
 - Le modifiche sono accettate solo come JSON e dalla stessa origine (protezione contro richieste da altri siti).
+- Content-Security-Policy rigida: le pagine eseguono solo i propri file JS, quindi un nome o un id
+  malevolo arrivato via MQTT non può eseguire codice nel browser.
+- Gli errori imprevisti finiscono nel log del server; la pagina riceve solo "errore interno".
 - Le credenziali MQTT stanno solo in `.env`, escluso da git.
+- Sul broker conviene un utente MQTT per ogni scheda, con le ACL: vedi
+  [GUIDA-ESP32.md](GUIDA-ESP32.md#sicurezza-del-broker-un-utente-mqtt-per-ogni-scheda).
