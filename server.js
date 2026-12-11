@@ -142,7 +142,7 @@ function tuttiIDispositivi() {
     d.online = d.online && online(e);
     d.entities.push({
       id: e.id, component: e.component, name: e.name, unit: e.unit, deviceClass: e.deviceClass,
-      stateOn: e.stateOn, options: e.options, values: valori,
+      stateOn: e.stateOn, options: e.options, values: valori, riservata: e.riservata,
       commands: Object.keys(e.campi).filter((k) => e.campi[k].commandTopic),
       schedulable: !!campoAccensione(e),
     });
@@ -153,7 +153,8 @@ function tuttiIDispositivi() {
 // Quello che può vedere un utente: solo i suoi dispositivi, e timer/programmi di quei dispositivi
 function vista(utente) {
   const ok = approvati();
-  const devices = tuttiIDispositivi().filter((d) => puoUsare(utente, d.id, ok));
+  const devices = tuttiIDispositivi().filter((d) => puoUsare(utente, d.id, ok))
+    .map((d) => (utente.role === 'admin' ? d : { ...d, entities: d.entities.filter((e) => !e.riservata) }));
   const mie = new Set(devices.flatMap((d) => d.entities.map((e) => e.id)));
   return {
     me: { email: utente.email, role: utente.role },
@@ -250,6 +251,7 @@ class Vietato extends Error {}
 function richiediEntita(utente, entity) {
   const e = entita.get(entity);
   if (!e || !puoUsare(utente, e.device.id, approvati())) throw new Vietato('dispositivo non disponibile');
+  if (e.riservata && utente.role !== 'admin') throw new Vietato('impostazione riservata agli amministratori');
   return e;
 }
 

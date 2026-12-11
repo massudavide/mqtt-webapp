@@ -7,7 +7,7 @@ const ABBR = {
   avty_t: 'availability_topic', pl_avail: 'payload_available', pl_not_avail: 'payload_not_available',
   cmd_t: 'command_topic', stat_t: 'state_topic', val_tpl: 'value_template',
   curr_temp_t: 'current_temperature_topic', curr_temp_tpl: 'current_temperature_template',
-  dev: 'device', dev_cla: 'device_class', ic: 'icon', ids: 'identifiers', mf: 'manufacturer', mdl: 'model',
+  dev: 'device', dev_cla: 'device_class', ent_cat: 'entity_category', ic: 'icon', ids: 'identifiers', mf: 'manufacturer', mdl: 'model',
   fan_mode_cmd_t: 'fan_mode_command_topic', fan_mode_stat_t: 'fan_mode_state_topic', fan_mode_stat_tpl: 'fan_mode_state_template',
   mode_cmd_t: 'mode_command_topic', mode_stat_t: 'mode_state_topic', mode_stat_tpl: 'mode_state_template',
   temp_cmd_t: 'temperature_command_topic', temp_stat_t: 'temperature_state_topic', temp_stat_tpl: 'temperature_state_template',
@@ -63,29 +63,31 @@ function leggiValore(payload, tpl) {
   }
 }
 
-// topic config: homeassistant/<componente>/[<nodo>/]<oggetto>/config
-function componenteDaTopic(topic) {
-  return topic.split('/')[1];
-}
-
-// Restituisce l'entità normalizzata, oppure null se il componente non è gestito
+// Restituisce l'entità normalizzata, oppure null se il componente non è gestito.
+// Topic: homeassistant/<componente>/<nodo>/[<oggetto>/]config. Con le ACL del broker solo l'utente <nodo>
+// scrive lì: il dispositivo dichiarato deve essere <nodo> e l'id dell'entità deve iniziare con <nodo>,
+// altrimenti una scheda potrebbe infilarsi nella card di un'altra o sostituirne le entità.
 function creaEntita(topic, payload) {
-  const comp = componenteDaTopic(topic);
+  const [, comp, nodo] = topic.split('/');
   if (!CAMPI[comp]) return null;
   const c = espandi(JSON.parse(payload));
   const dev = c.device || {};
-  const devId = [].concat(dev.identifiers || [])[0] || c.unique_id || topic;
+  const devId = String([].concat(dev.identifiers || [])[0] || c.unique_id || topic);
+  const id = c.unique_id || topic;
+  if (devId !== nodo) throw new Error(`dispositivo "${devId}" diverso dal nodo del topic "${nodo}"`);
+  if (id !== nodo && !id.startsWith(nodo + '_')) throw new Error(`unique_id "${id}" non inizia con "${nodo}_"`);
   const campi = {};
   for (const [nome, [stat, tpl, cmd]] of Object.entries(CAMPI[comp])) {
     if (!c[stat] && !c[cmd]) continue;
     campi[nome] = { stateTopic: c[stat] || null, template: c[tpl] || null, commandTopic: (cmd && c[cmd]) || null, value: null };
   }
   return {
-    id: c.unique_id || topic,
+    id,
     configTopic: topic,
     component: comp,
     name: c.name ?? null,
-    device: { id: String(devId), name: dev.name || c.name || String(devId), model: dev.model || null },
+    device: { id: devId, name: dev.name || c.name || devId, model: dev.model || null },
+    riservata: c.entity_category === 'config',  // impostazioni del dispositivo (es. sicurezze): solo admin
     availability: c.availability_topic
       ? { topic: c.availability_topic, on: c.payload_available || 'online', off: c.payload_not_available || 'offline' }
       : null,

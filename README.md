@@ -79,5 +79,8 @@ Per aggiungere un utente: inserisci la sua email **sia** nella policy di Cloudfl
   malevolo arrivato via MQTT non può eseguire codice nel browser.
 - Gli errori imprevisti finiscono nel log del server; la pagina riceve solo "errore interno".
 - Le credenziali MQTT stanno solo in `.env`, escluso da git.
-- Sul broker conviene un utente MQTT per ogni scheda, con le ACL: vedi
-  [GUIDA-ESP32.md](GUIDA-ESP32.md#sicurezza-del-broker-un-utente-mqtt-per-ogni-scheda).
+- Sul broker un utente MQTT per ogni scheda, con le regole di EMQX: vedi
+  [GUIDA-ESP32.md](GUIDA-ESP32.md#sicurezza-del-broker-emqx-un-utente-mqtt-per-ogni-scheda).
+  La web app accetta solo annunci il cui dispositivo coincide con il nodo del topic.
+- Le entità di configurazione (`ent_cat: config`, es. le sicurezze del fancoil) le vedono e
+  comandano solo gli admin.

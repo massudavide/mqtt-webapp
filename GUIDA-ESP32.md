@@ -58,57 +58,46 @@ Altri componenti (button, number, select…) vengono ignorati dalla web app ma r
    non partono (senza errori visibili).
 5. Niente password nel codice committato: usa un file escluso da git (come `arduino_secrets.h`).
 
-## Sicurezza del broker: un utente MQTT per ogni scheda
+## Sicurezza del broker (EMQX): un utente MQTT per ogni scheda
 
 Web app e Home Assistant si fidano di quello che arriva sul broker. Se tutte le schede usano lo
 stesso utente MQTT, una scheda compromessa (o chi legge la password dal firmware) può spacciarsi
-per un'altra: annunci falsi, stati falsi, comandi. Con le ACL di Mosquitto ogni scheda scrive
-solo sui propri topic; HA e web app continuano a vedere e comandare tutto.
+per un'altra: annunci falsi, stati falsi, comandi. Con le regole di autorizzazione di EMQX ogni
+scheda scrive solo sui propri topic; HA e web app continuano a vedere e comandare tutto.
 
-1. **Un utente per scheda, con nome uguale all'id della scheda** (es. `presa_a1b2c3`, quello
-   stampato sul monitor seriale all'avvio). Add-on Mosquitto → Configurazione → `logins`:
-   ```yaml
-   logins:
-     - username: presa_a1b2c3
-       password: una-password-diversa-per-scheda
-     - username: webapp
-       password: password-della-web-app
-   ```
-   Nello sketch metti quell'utente e quella password (`MQTT_USER`, `MQTT_PASS`); nel `.env` della
-   web app `MQTT_USER=webapp`.
-2. **Attiva le ACL.** Sempre nella configurazione dell'add-on:
-   ```yaml
-   customize:
-     active: true
-     folder: mosquitto
-   ```
-   e crea, con l'add-on File editor o Samba, il file `/share/mosquitto/acl.conf`:
-   ```
-   acl_file /share/mosquitto/accesscontrollist
-   ```
-   e il file `/share/mosquitto/accesscontrollist`:
-   ```
-   # utenti interni di Home Assistant e degli add-on: tutto
-   user homeassistant
-   topic readwrite #
+**Convenzione:** utente MQTT = id della scheda = prefisso dei suoi topic = `<nodo>` degli annunci.
+Per la presa d'esempio `presa_a1b2c3` (stampato sul monitor seriale), per il fancoil `termEsp32_<nome>`:
 
-   user addons
-   topic readwrite #
+| | presa d'esempio | fancoil `sala` |
+|---|---|---|
+| utente MQTT | `presa_a1b2c3` | `termEsp32_sala` |
+| topic | `presa_a1b2c3/...` | `termEsp32_sala/...` |
+| annunci | `homeassistant/<comp>/presa_a1b2c3/<oggetto>/config` | `homeassistant/<comp>/termEsp32_sala/<oggetto>/config` |
 
-   # la web app: legge tutto e pubblica i comandi
-   user webapp
-   topic readwrite #
+La web app scarta gli annunci in cui `dev.ids` è diverso da `<nodo>` o `uniq_id` non inizia con
+`<nodo>_` (il motivo finisce nel log): così una scheda non può infilarsi nella card di un'altra.
 
-   # ogni scheda (%u = il suo utente): solo i propri topic
-   pattern readwrite %u/#
-   pattern write homeassistant/+/%u/#
-   ```
-   Se usi altri utenti (es. per Zigbee2MQTT o per MQTT Explorer) aggiungi anche loro con
-   `topic readwrite #`, altrimenti smettono di funzionare.
-3. **Riavvia l'add-on** e controlla il suo registro: non devono comparire errori di lettura del file.
-4. **Prova con una scheda sola** prima di passare alle altre: deve tornare online in HA e nella
-   web app e rispondere ai comandi. Le schede ancora con l'utente condiviso restano escluse
-   dalle regole `pattern` (il loro utente non coincide con l'id): aggiornale una alla volta.
+Tutto dalla dashboard di EMQX (Home Assistant → EMQX):
+
+1. **Utenti** — *Access Control → Authentication → Built-in Database → Users*: un utente per scheda
+   (password diversa per ognuna) e uno `webapp` per la web app (`MQTT_USER=webapp` nel suo `.env`).
+2. **Regole** — *Access Control → Authorization → Built-in Database → Permissions → Username*:
+   | Utente | Azione | Permesso | Topic |
+   |---|---|---|---|
+   | `homeassistant` | Publish & Subscribe | Allow | `#` |
+   | `webapp` | Publish & Subscribe | Allow | `#` |
+   | ogni scheda, es. `termEsp32_sala` | Publish & Subscribe | Allow | `termEsp32_sala/#` |
+   | ogni scheda, es. `termEsp32_sala` | Publish | Allow | `homeassistant/+/termEsp32_sala/#` |
+
+   Altri client (Zigbee2MQTT, Node-RED, MQTT Explorer…) vanno aggiunti con le regole che servono,
+   altrimenti al passo 3 smettono di funzionare.
+3. **Chiudi il resto** — *Authorization → File → Settings*: l'ultima regola del file è `{allow, all}.`,
+   che lascia passare tutto ciò che non ha una regola. Cambiala in `{deny, all}.` e salva
+   (in *Authorization → Settings* "No Match Action" deve restare `deny`). Fallo **solo dopo** che
+   tutte le schede usano il proprio utente: guarda *Clients*, colonna Username.
+4. **Prova**: le schede devono tornare online in HA e nella web app e rispondere ai comandi.
+   Una scheda che si collega ma non compare ha l'utente sbagliato: il broker scarta i suoi
+   messaggi senza errori (vedi *Clients* e il log di EMQX).
 
 Il controllo si basa sul **nome utente**, non sul client id: il client id lo sceglie la scheda,
 quindi non dimostra niente.
@@ -123,13 +112,14 @@ quindi non dimostra niente.
 
 - **Solo dalla web app**: "Rimuovi" in Gestione. Cancella i suoi timer e programmi; HA continua a vederlo.
 - **Da tutto (web app e HA)**: pubblica un messaggio vuoto retained su ogni topic `.../config`,
-  ad esempio con MQTT Explorer, oppure `mosquitto_pub -r -n -t homeassistant/switch/presa_a1b2c3/rele/config`.
+  ad esempio con MQTT Explorer, dalla dashboard di EMQX (*Retained Messages*) oppure
+  `mosquitto_pub -r -n -t homeassistant/switch/presa_a1b2c3/rele/config`.
 
 ## Problemi comuni
 
 | Sintomo | Causa probabile |
 |---|---|
-| Non compare in Gestione | annuncio non retained, buffer PubSubClient troppo piccolo, JSON non valido (vedi `data\server.log`) |
+| Non compare in Gestione | annuncio non retained, buffer PubSubClient troppo piccolo, JSON non valido, `dev.ids` diverso dal nodo del topic (vedi il log della web app) |
 | Compare ma i valori restano "–" | lo stato non è retained o non è ancora stato pubblicato; template sbagliato |
 | Due card per la stessa scheda | `dev.ids` diverso tra le entità |
 | Sempre "offline" | manca il `online` retained dopo la connessione, o il topic di `avty_t` non coincide |
