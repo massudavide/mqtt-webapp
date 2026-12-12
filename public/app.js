@@ -25,14 +25,17 @@ function mostraAvviso(testo) {
   mostraAvviso.t = setTimeout(() => { avviso.hidden = true; }, 4000);
 }
 
-// Chiamata al server; in caso di errore mostra il messaggio e restituisce false
+// Chiamata al server; in caso di errore mostra il messaggio e restituisce false.
+// Login Cloudflare scaduto con la pagina aperta: lo stream SSE resta vivo ma i POST vengono rediretti
+// al login (su un altro dominio, quindi bloccati): si ricarica la pagina per rifare l'accesso.
 async function api(metodo, url, corpo) {
   try {
     const r = await fetch(url, {
       method: metodo, headers: { 'content-type': 'application/json' },
-      body: corpo && JSON.stringify(corpo),
+      body: corpo && JSON.stringify(corpo), redirect: 'manual',
     });
-    if (!r.ok) mostraAvviso((await r.json()).error || 'Operazione non riuscita');
+    if (r.type === 'opaqueredirect' || r.status === 401) { location.reload(); return false; }
+    if (!r.ok) mostraAvviso((await r.json().catch(() => ({}))).error || `Operazione non riuscita (HTTP ${r.status})`);
     return r.ok;
   } catch {
     mostraAvviso('Server non raggiungibile');
@@ -410,7 +413,7 @@ async function collega() {
     const r = await fetch('/api/devices', { redirect: 'manual' });
     if (r.type === 'opaqueredirect') return location.reload();  // sessione Cloudflare scaduta: rifà il login
     if (!r.ok) {
-      metti(lista, `<p class="vuoto">${esc((await r.json()).error || 'Accesso non riuscito')}</p>`);
+      metti(lista, `<p class="vuoto">${esc((await r.json().catch(() => ({}))).error || `Accesso non riuscito (HTTP ${r.status})`)}</p>`);
       conn.textContent = 'Accesso negato';
       conn.classList.add('ko');
       return;

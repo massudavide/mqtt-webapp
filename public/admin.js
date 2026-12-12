@@ -14,9 +14,10 @@ function mostraAvviso(testo) {
 
 async function api(metodo, url, corpo) {
   try {
-    const r = await fetch(url, { method: metodo, headers: { 'content-type': 'application/json' }, body: corpo && JSON.stringify(corpo) });
-    const j = await r.json();
-    if (!r.ok) mostraAvviso(j.error || 'Operazione non riuscita');
+    const r = await fetch(url, { method: metodo, headers: { 'content-type': 'application/json' }, body: corpo && JSON.stringify(corpo), redirect: 'manual' });
+    if (r.type === 'opaqueredirect' || r.status === 401) { location.reload(); return null; }  // login Cloudflare scaduto
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) mostraAvviso(j.error || `Operazione non riuscita (HTTP ${r.status})`);
     return r.ok ? j : null;
   } catch {
     mostraAvviso('Server non raggiungibile');
