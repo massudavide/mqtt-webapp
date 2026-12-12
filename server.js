@@ -9,6 +9,13 @@ const { creaEntita, leggiValore, preparaComando } = require('./discovery');
 const { validaTimer, validaProgramma, eventiProgrammi, timerDovuti } = require('./programmi');
 const { utenteDa, validaUtente, puoUsare, normalizza } = require('./utenti');
 
+// Ogni riga di log porta data e ora locali (es. "2026-12-12 10:30:05"): restano anche se il log
+// viene copiato altrove o il container ricostruito. Vale anche per cloudflare.js.
+for (const tipo of ['log', 'error']) {
+  const originale = console[tipo];
+  console[tipo] = (...args) => originale(new Date().toLocaleString('sv-SE'), ...args);
+}
+
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || '127.0.0.1';
 const DISCOVERY = process.env.DISCOVERY_PREFIX || 'homeassistant';
